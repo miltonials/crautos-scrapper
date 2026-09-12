@@ -1,0 +1,64 @@
+name: Scrape CrAutos Listings
+
+on:
+  workflow_dispatch:
+    inputs:
+      total_pages:
+        description: "Number of pages to scrape"
+        required: false
+        default: "3"
+        type: string
+      max_concurrent_requests:
+        description: "Max concurrent requests"
+        required: false
+        default: "5"
+        type: string
+
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: write
+
+jobs:
+  scrape:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -e .
+
+      - name: Run scraper
+        run: python -m crautos_scrapper
+        env:
+          TOTAL_PAGES: ${{ inputs.total_pages || '3' }}
+          MAX_CONCURRENT: ${{ inputs.max_concurrent_requests || '5' }}
+
+      - name: Upload dataset
+        uses: actions/upload-artifact@v5
+        if: success()
+        with:
+          name: crautos-dataset-${{ github.run_id }}
+          path: crautos_dataset.csv
+          retention-days: 30
+
+      - name: Publish to latest release
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest crautos_dataset.csv \
+            --title "Latest CrAutos Dataset" \
+            --notes "Auto-generated on $(date -u '+%Y-%m-%d %H:%M UTC') from workflow run [#${{ github.run_number }}](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }})" \
+            --latest
